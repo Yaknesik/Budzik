@@ -1,1 +1,104 @@
-
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f4ed">
+  <title>Budzik</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styl.css">
+  <script src="/panel.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="topline wrap">
+      <a class="brand" href="#nastawnik" aria-label="Budzik – nastawnik"><span class="brandmark" aria-hidden="true"><i></i></span>Budzik</a>
+      <span class="wallclock"><i aria-hidden="true"></i> CZAS LOKALNY <time id="wallclock">--:--:--</time></span>
+    </div>
+    <div class="navline"><div class="wrap navinner">
+      <nav aria-label="Główne widoki">
+        <a href="#nastawnik" class="selected" aria-current="page"><span aria-hidden="true">⌁</span> Nastawnik</a>
+        <a href="#pamiec"><span aria-hidden="true">▤</span> Pamięć <b id="alarmCount">0</b></a>
+        <a href="#pass"><span aria-hidden="true">✧</span> Battle pass</a>
+        <a href="#docs">Dokumentacja</a>
+      </nav>
+      <label class="immersion"><input id="immersive" type="checkbox" checked><i></i><span>Tryb immersyjny</span></label>
+    </div></div>
+  </header>
+  <main class="wrap">
+    <section id="adminPanel" class="panel" hidden><h2>Panel serwisowy</h2><button class="primary" id="testRing">Wywołaj alarm testowy</button><span id="testStatus" role="status"></span></section>
+    <p id="notice" role="status" hidden></p>
+    <section id="nastawnik" class="view">
+      <header class="titleblock"><h1>Nastaw budzik<span>.</span></h1><p>Ustaw godzinę, traf do kosza i wybierz dni pobudki.</p></header>
+      <div class="workbench">
+        <section class="devicepanel panel" aria-label="Wybór godziny i minuty">
+          <div class="stage">
+            <div class="stageheader"><span><i class="tiny-square"></i> GODZINA POBUDKI</span><span>24 H</span></div>
+            <div class="scene">
+              <div class="instrument"><output id="heroTime">07:30</output></div>
+            </div>
+          </div>
+          <div class="time-controls">
+            <div class="dial-block"><h2>Godzina</h2><button id="dial" aria-label="Koło godzin. Obróć palcem lub użyj strzałek."><strong id="hourText">07</strong></button><input id="hour" type="hidden" value="7"><small>Obróć koło lub użyj klawiszy ← →</small></div>
+            <div class="court-block"><h2>Minuty <output id="minuteValue">30</output></h2><label for="aim">Wybierz minutę, potem traf do kosza</label><input id="aim" type="range" min="0" max="59" value="30"><div id="court"><i id="ball"></i><i id="basket"></i></div><button id="throw">Rzuć o :30</button><small id="score" role="status">Rzuć, kiedy piłka jest nad koszem.</small></div>
+            <output id="timeText" class="sr-only" aria-live="polite">07:30</output>
+          </div>
+        </section>
+        <section class="settings panel">
+          <header class="panelheading"><span class="sliders" aria-hidden="true">☷</span><h2>Parametry alarmu</h2></header>
+          <div id="fields">
+            <div class="field"><label for="alarmName">Nazwa alarmu</label><input id="alarmName" type="text" maxlength="60" placeholder="np. Praca" value="Pobudka" autocomplete="off"></div>
+            <fieldset class="field"><legend>Dni aktywności</legend><div class="days" id="days"></div></fieldset>
+            <div class="field"><label for="snooze">Długość drzemki</label><div class="unit-input"><input id="snooze" type="number" min="1" max="60" value="5"><span>min</span></div></div>
+            <div class="field volume"><label for="volume">Głośność <output id="volumeValue">65%</output></label><input id="volume" type="range" min="0" max="100" value="65"></div>
+          </div>
+        </section>
+      </div>
+      <div class="filing"><span id="draftStatus"><i></i> Szkic alarmu</span><button type="button" id="accept" title="Zatwierdź konfigurację" aria-label="Zatwierdź konfigurację">Zapisz alarm →</button></div>
+    </section>
+    <section id="pamiec" class="view" hidden>
+      <header class="titleblock"><h1>Pamięć alarmów<span>.</span></h1><p>Zapisane nastawy i faktyczne terminy pobudek.</p></header>
+      <div id="receipt" role="status" hidden></div><div id="archive"></div>
+    </section>
+    <section id="pass" class="view" hidden>
+      <header class="titleblock"><h1>Battle pass<span>.</span></h1><p>Każdy zapisany alarm daje jeden stempel. Stemple odblokowują kolory i kroje pisma.</p></header>
+      <div class="passcard panel"><div class="passhead"><h2>Karta stempli</h2><strong id="xp"></strong></div><div class="tracks" id="progress"></div></div>
+      <div class="rewards panel"><h2>Wygląd interfejsu</h2><div class="reward-fields"><label>Paleta<select id="palette"></select></label><label>Krój pisma<select id="font"></select></label></div></div>
+    </section>
+    <section class="view" id="docs" hidden>
+      <header class="titleblock"><h1>Dokumentacja</h1></header>
+      <div class="panel docbox">
+        <label>Wpisz klucz XOR<input type="number" id="xorKey" min="0" max="256" placeholder="0–256"></label>
+        <img id="troll" src="/2.gif" alt="Troll śmieje się z błędnego klucza" hidden>
+        <div id="docScroll" tabindex="0" role="region" aria-label="Treść dokumentacji">
+          <pre id="docText"></pre>
+          <div id="docEnding" hidden>
+            <p id="docMessage"></p>
+            <img id="docCat" alt="Śmiejący się kot" width="374" height="294">
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap"><a id="adminLink" href="/admin">Admin</a></footer>
+  <dialog id="login"><div class="dialogbody"><h2>Panel administracyjny</h2><form id="loginForm"><label>Login<input id="user" autocomplete="username" required></label><label>Hasło<input id="pw" type="password" autocomplete="current-password" required></label><button class="primary">Zaloguj</button><button type="button" id="leaveLogin">Anuluj</button><p id="loginError" role="status"></p></form></div></dialog>
+  <dialog id="preWake"><div class="dialogbody"><h2>Czy chcesz, aby na pewno Cię obudzić?</h2><p id="preInfo"></p><button class="primary" id="confirmWake">Tak</button></div></dialog>
+<dialog id="channel87" aria-labelledby="channelTitle">
+  <div id="videoSlot"></div>
+  <div class="broadcast"><strong id="channelTitle">★ KANAŁ 87 ★</strong>
+    <a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ" target="_blank" rel="noopener noreferrer">Obejrzyj na YouTube ↗</a></div>
+  <div id="hunt"><button type="button" id="closeChannel" autofocus></button></div>
+</dialog>
+  <dialog id="verification">
+    <div class="dialogcap"><span id="stepLabel"></span><button type="button" id="closeVerify" aria-label="Wróć do nastawnika">×</button></div>
+    <form id="proofForm" class="dialogbody">
+      <h2 id="proofTitle"></h2><p id="prompt"></p><div id="sample" class="sample"></div>
+      <label for="answer">Twoja odpowiedź</label><input id="answer" maxlength="50" type="text" required autocomplete="off" spellcheck="false">
+      <div id="targetBox" class="arena" hidden><button type="button" aria-label="Traf w kropkę">●</button></div>
+      <p class="hint" id="hint"></p><p id="proofError" role="status"></p><button class="primary" id="nextProof">Przybij stempel →</button>
+    </form>
+  </dialog>
+  <dialog id="ring"><div class="dialogcap">SYGNAŁ POBUDKI</div><div class="dialogbody"><h2 id="ringName"></h2><p id="ringInfo"></p><div class="tuner"><strong id="station"></strong><p id="wakePrompt"></p><div id="wakeGame"></div></div><div class="ring-actions"><button id="snoozeRing"></button></div><p id="ringError" role="status"></p></div></dialog>
+  <div id="shade" aria-hidden="true"></div>
+</body>
+</html>
