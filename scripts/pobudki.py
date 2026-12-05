@@ -41,18 +41,23 @@ class TestWakeUp(WakeUp):
     def __init__(self, db):
         super().__init__(db, self.SNOOZE_MINUTES)
 
-    def trigger(self, now):
-        self._db.execute("INSERT OR REPLACE INTO test_ring VALUES (1, ?)", (now.isoformat(),))
+    def trigger(self, now, sound=4):
+        if type(sound) is not int or sound not in (4, 5, 6):
+            raise ValueError("Nieznany dźwięk alarmu.")
+        self._db.execute(
+            "INSERT OR REPLACE INTO test_ring(id, due, sound) VALUES (1, ?, ?)",
+            (now.isoformat(), sound),
+        )
 
     def ringing_at(self, now):
-        row = self._db.execute("SELECT due FROM test_ring WHERE id = 1").fetchone()
+        row = self._db.execute("SELECT due, sound FROM test_ring WHERE id = 1").fetchone()
         if row is None:
             return None
         due = datetime.fromisoformat(row["due"])
         if due > now:
             return None
         return dict(id=0, name="Próba sygnału", hour=due.hour, minute=due.minute,
-                    volume=60, snooze=self.SNOOZE_MINUTES)
+                    volume=600000, snooze=self.SNOOZE_MINUTES, sound=row["sound"])
 
     def _finish(self, next_signal):
         if next_signal is None:

@@ -19,7 +19,7 @@ def init_database(path):
     with sqlite3.connect(path) as db:
         db.executescript("""
             CREATE TABLE IF NOT EXISTS consent (id INTEGER PRIMARY KEY, due TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS test_ring (id INTEGER PRIMARY KEY, due TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS test_ring (id INTEGER PRIMARY KEY, due TEXT NOT NULL, sound INTEGER NOT NULL DEFAULT 4);
             CREATE TABLE IF NOT EXISTS alarm (
                 id INTEGER PRIMARY KEY, config TEXT NOT NULL, delay INTEGER NOT NULL,
                 created TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
@@ -34,6 +34,9 @@ def init_database(path):
             );
             INSERT OR IGNORE INTO style VALUES (1, 'fabryczny', 'fabryczna');
         """)
+        columns = {row[1] for row in db.execute("PRAGMA table_info(test_ring)")}
+        if "sound" not in columns:
+            db.execute("ALTER TABLE test_ring ADD COLUMN sound INTEGER NOT NULL DEFAULT 4")
 
 
 def integer(value, low, high, label):
@@ -49,28 +52,163 @@ def validate(data):
     days = data.get("days")
     if not isinstance(days, list) or not days or len(days) > 7:
         raise ValueError("Wybierz przynajmniej jeden dzień tygodnia.")
+    sound = data.get("sound")
+    if not isinstance(sound, int) or sound not in (4, 5, 6):
+        raise ValueError("Nieznany dźwięk alarmu.")
     return {"name": name.strip(), "hour": integer(data.get("hour"), 0, 23, "Godzina"),
             "minute": integer(data.get("minute"), 0, 59, "Minuta"),
             "days": sorted({integer(d, 0, 6, "Dzień") for d in days}),
             "snooze": integer(data.get("snooze"), 1, 60, "Drzemka"),
-            "volume": integer(data.get("volume"), 0, 100, "Głośność")}
+            "volume": integer(data.get("volume"), 0, 1000000, "Głośność"),
+            "sound": sound}
+
+
+_rng = random.SystemRandom()
+KOD_ZNAKI = "ACDEFHKMPRT3479"
+FIGURY = {"○": "kółka", "□": "kwadraty", "△": "trójkąty", "◇": "romby", "★": "gwiazdki", "♥": "serca"}
+
+
+def _code(length, alphabet=KOD_ZNAKI):
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+def _roman(n):
+    out = ""
+    for value, sign in ((10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")):
+        while n >= value:
+            out, n = out + sign, n - value
+    return out
+
+
+def _q_mirror():
+    while True:
+        code = _code(_rng.randint(4, 7))
+        if code != code[::-1]:
+            return dict(title="Lustrzany kod", prompt="Wpisz kod od końca.", sample=code, answer=code[::-1])
+
+
+def _q_shapes():
+    symbols = _rng.sample(list(FIGURY), _rng.randint(3, 4))
+    target = _rng.choice(symbols)
+    shapes = _rng.choices(symbols, k=_rng.randint(9, 15))
+    if target not in shapes:
+        shapes[0] = target
+    return dict(title="Spis figur", prompt=f"Policz {FIGURY[target]}.", sample=" ".join(shapes),
+                answer=str(shapes.count(target)))
+
+
+def _q_target():
+    return dict(title="Cel ruchomy", prompt="Traf w kropkę wewnątrz okienka.", sample="", kind="target", answer="HIT")
+
+
+def _q_sequence():
+    kind = _rng.choice(("arytmetyczny", "geometryczny", "kwadraty", "naprzemienny", "fibonacci"))
+    if kind == "arytmetyczny":
+        start, step = _rng.randint(1, 25), _rng.randint(2, 9)
+        terms = [start + step * i for i in range(5)]
+    elif kind == "geometryczny":
+        start, ratio = _rng.randint(1, 4), _rng.choice((2, 3))
+        terms = [start * ratio ** i for i in range(5)]
+    elif kind == "kwadraty":
+        k = _rng.randint(1, 7)
+        terms = [(k + i) ** 2 for i in range(5)]
+    elif kind == "naprzemienny":
+        a, b = _rng.sample(range(1, 9), 2)
+        terms = [_rng.randint(1, 15)]
+        for i in range(4):
+            terms.append(terms[-1] + (a if i % 2 == 0 else b))
+    else:
+        terms = [_rng.randint(1, 5), _rng.randint(1, 5)]
+        while len(terms) < 5:
+            terms.append(terms[-1] + terms[-2])
+    hole = _rng.randint(2 if kind == "fibonacci" else 1, 4)
+    answer = str(terms[hole])
+    shown = ["?" if i == hole else str(t) for i, t in enumerate(terms)]
+    return dict(title="Brakujący takt", prompt="Podaj brakującą liczbę.", sample=" · ".join(shown), answer=answer)
+
+
+def _q_arithmetic():
+    variant = _rng.choice(("+", "-", "*", "mix"))
+    if variant == "+":
+        a, b = _rng.randint(12, 89), _rng.randint(11, 79)
+        text, result = f"{a} + {b}", a + b
+    elif variant == "-":
+        a = _rng.randint(30, 99)
+        b = _rng.randint(11, a - 1)
+        text, result = f"{a} − {b}", a - b
+    elif variant == "*":
+        a, b = _rng.randint(3, 12), _rng.randint(3, 12)
+        text, result = f"{a} × {b}", a * b
+    else:
+        a, b, c = _rng.randint(2, 30), _rng.randint(2, 9), _rng.randint(2, 9)
+        text, result = f"{a} + {b} × {c}", a + b * c
+    return dict(title="Rachunek", prompt="Policz wynik (mnożenie przed dodawaniem).", sample=text, answer=str(result))
+
+
+def _q_numbers():
+    nums = _rng.sample(range(10, 100), 6)
+    ordered = sorted(nums)
+    prompt, answer = _rng.choice((
+        ("Wpisz największą liczbę.", ordered[-1]),
+        ("Wpisz najmniejszą liczbę.", ordered[0]),
+        ("Wpisz drugą największą liczbę.", ordered[-2]),
+        ("Wpisz sumę najmniejszej i największej liczby.", ordered[0] + ordered[-1]),
+    ))
+    return dict(title="Zestaw liczb", prompt=prompt, sample=" · ".join(map(str, nums)), answer=str(answer))
+
+
+def _q_position():
+    code = _code(_rng.randint(6, 9))
+    n = _rng.randint(1, len(code))
+    if _rng.random() < 0.5:
+        return dict(title="Znak z kodu", prompt=f"Wpisz {n}. znak kodu licząc od lewej.", sample=code, answer=code[n - 1])
+    return dict(title="Znak z kodu", prompt=f"Wpisz {n}. znak kodu licząc od prawej.", sample=code, answer=code[-n])
+
+
+def _q_filter():
+    while True:
+        text = _code(_rng.randint(7, 10))
+        digits = "".join(ch for ch in text if ch.isdigit())
+        letters = "".join(ch for ch in text if ch.isalpha())
+        if len(digits) >= 2 and len(letters) >= 2:
+            break
+    if _rng.random() < 0.5:
+        return dict(title="Przesiew", prompt="Wpisz same cyfry, w tej samej kolejności.", sample=text, answer=digits)
+    return dict(title="Przesiew", prompt="Wpisz same litery, w tej samej kolejności.", sample=text, answer=letters)
+
+
+def _q_count_digits():
+    while True:
+        text = _code(_rng.randint(8, 12))
+        if any(ch.isdigit() for ch in text):
+            return dict(title="Liczenie cyfr", prompt="Ile cyfr jest w tym ciągu?", sample=text,
+                        answer=str(sum(ch.isdigit() for ch in text)))
+
+
+def _q_roman():
+    n = _rng.randint(4, 39)
+    return dict(title="Cyfry rzymskie", prompt="Zamień liczbę rzymską na zwykłą.", sample=_roman(n), answer=str(n))
+
+
+def _q_binary():
+    n = _rng.randint(3, 31)
+    return dict(title="Zapis binarny", prompt="Zamień liczbę binarną na dziesiętną.", sample=f"{n:b}", answer=str(n))
+
+
+def _q_alphabetical():
+    letters = _rng.sample("ACDEFHKMPRTWZ", _rng.randint(4, 6))
+    return dict(title="Porządek liter", prompt="Wpisz te litery w kolejności alfabetycznej, bez spacji.",
+                sample=" ".join(letters), answer="".join(sorted(letters)))
+
+
+QUESTION_TYPES = (_q_mirror, _q_shapes, _q_target, _q_sequence, _q_arithmetic, _q_numbers,
+                  _q_position, _q_filter, _q_count_digits, _q_roman, _q_binary, _q_alphabetical)
+QUESTION_COUNT = 4
 
 
 def make_questions(config):
-    code = "".join(secrets.choice("ACDEFHKMPRT3479") for _ in range(4))
-    symbol, label = random.choice([("○","kółka"), ("□","kwadraty"), ("△","trójkąty")])
-    shapes = random.choices("○□△", k=9) + [symbol]
-    random.shuffle(shapes)
-    questions = [
-        dict(title="Lustrzany kod", prompt="Wpisz kod od końca.", sample=code, answer=code[::-1]),
-        dict(title="Spis figur", prompt=f"Policz {label}.", sample=" ".join(shapes), answer=str(shapes.count(symbol))),
-        dict(title="Cel ruchomy", prompt="Traf w kropkę wewnątrz okienka.", sample="", kind="target", answer="HIT"),
-        dict(title="Brakujący takt", prompt="Podaj brakującą liczbę.", sample="", answer=""),
-    ]
-    n = random.randint(1,8)
-    questions[-1].update(sample=f"{n} · {n+3} · ? · {n+9}", answer=str(n+6))
-    random.shuffle(questions)
-    return questions
+    # Losujemy cztery różne rodzaje zadań, każde z własnymi losowymi parametrami.
+    return [maker() for maker in _rng.sample(QUESTION_TYPES, QUESTION_COUNT)]
 
 
 def confirmations(db, now):

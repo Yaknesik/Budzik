@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f4ed">
-  <title>Budzik</title>
+  <title>Budzik Komornika - Pobudka albo egzekucja</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/styl.css">
   <script src="/panel.js" defer></script>
@@ -12,7 +12,8 @@
 <body>
   <header class="masthead">
     <div class="topline wrap">
-      <a class="brand" href="#nastawnik" aria-label="Budzik – nastawnik"><span class="brandmark" aria-hidden="true"><i></i></span>Budzik</a>
+      <a class="brand" href="#nastawnik" aria-label="Budzik Komornika – nastawnik"><span class="brandmark" aria-hidden="true"><i></i></span>Budzik Komornika</a>
+      <span class="slogan">Pobudka albo egzekucja</span>
       <span class="wallclock"><i aria-hidden="true"></i> CZAS LOKALNY <time id="wallclock">--:--:--</time></span>
     </div>
     <div class="navline"><div class="wrap navinner">
@@ -26,7 +27,16 @@
     </div></div>
   </header>
   <main class="wrap">
-    <section id="adminPanel" class="panel" hidden><h2>Panel serwisowy</h2><button class="primary" id="testRing">Wywołaj alarm testowy</button><span id="testStatus" role="status"></span></section>
+    <section id="adminPanel" class="panel" hidden>
+      <h2>Panel serwisowy</h2>
+      <div class="admin-controls">
+        <label for="testSound">Dźwięk testowego budzika</label>
+        <select id="testSound"><option value="4">Dźwięk 1</option><option value="5">Dźwięk 2</option><option value="6">Dźwięk 3</option></select>
+        <button class="primary" id="testRing">Wywołaj alarm testowy</button>
+        <button type="button" class="primary" id="secretDocuments">Tajne dokumenty ZUS-u</button>
+      </div>
+      <span id="testStatus" role="status"></span>
+    </section>
     <p id="notice" role="status" hidden></p>
     <section id="nastawnik" class="view">
       <header class="titleblock"><h1>Nastaw budzik<span>.</span></h1><p>Ustaw godzinę, traf do kosza i wybierz dni pobudki.</p></header>
@@ -50,7 +60,8 @@
             <div class="field"><label for="alarmName">Nazwa alarmu</label><input id="alarmName" type="text" maxlength="60" placeholder="np. Praca" value="Pobudka" autocomplete="off"></div>
             <fieldset class="field"><legend>Dni aktywności</legend><div class="days" id="days"></div></fieldset>
             <div class="field"><label for="snooze">Długość drzemki</label><div class="unit-input"><input id="snooze" type="number" min="1" max="60" value="5"><span>min</span></div></div>
-            <div class="field volume"><label for="volume">Głośność <output id="volumeValue">65%</output></label><input id="volume" type="range" min="0" max="100" value="65"></div>
+            <div class="field volume"><label for="volume">Głośność <output id="volumeValue">650000%</output></label><input id="volume" type="range" min="0" max="1000000" value="650000"></div>
+            <div class="field"><label for="alarmSound">Dźwięk alarmu</label><div class="sound-row"><select id="alarmSound"><option value="4">Dźwięk 1</option><option value="5">Dźwięk 2</option><option value="6">Dźwięk 3</option></select><button type="button" id="previewSound" class="preview-btn" aria-label="Podgląd dźwięku" title="Podgląd dźwięku">▶</button></div></div>
           </div>
         </section>
       </div>
@@ -81,12 +92,10 @@
     </section>
   </main>
   <footer class="wrap"><a id="adminLink" href="/admin">Admin</a></footer>
-  <dialog id="login"><div class="dialogbody"><h2>Panel administracyjny</h2><form id="loginForm"><label>Login<input id="user" autocomplete="username" required></label><label>Hasło<input id="pw" type="password" autocomplete="current-password" required></label><button class="primary">Zaloguj</button><button type="button" id="leaveLogin">Anuluj</button><p id="loginError" role="status"></p></form></div></dialog>
+  <dialog id="login"><div class="dialogbody"><h2>Panel administracyjny</h2><form id="loginForm"><label>Login<input id="user" autocomplete="username" required></label><label>Hasło<input id="pw" type="password" autocomplete="current-password" required></label><label class="showpw"><input type="checkbox" id="showPw"> Pokaż hasło</label><button class="primary">Zaloguj</button><button type="button" id="leaveLogin">Anuluj</button><p id="loginError" role="status"></p></form></div></dialog>
   <dialog id="preWake"><div class="dialogbody"><h2>Czy chcesz, aby na pewno Cię obudzić?</h2><p id="preInfo"></p><button class="primary" id="confirmWake">Tak</button></div></dialog>
 <dialog id="channel87" aria-labelledby="channelTitle">
   <div id="videoSlot"></div>
-  <div class="broadcast"><strong id="channelTitle">★ KANAŁ 87 ★</strong>
-    <a href="https://www.youtube.com/watch?v=dQw4w9WgXcQ" target="_blank" rel="noopener noreferrer">Obejrzyj na YouTube ↗</a></div>
   <div id="hunt"><button type="button" id="closeChannel" autofocus></button></div>
 </dialog>
   <dialog id="verification">

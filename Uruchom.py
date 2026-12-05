@@ -38,7 +38,7 @@ def matches_login(user, password, record):
 
 
 ROOT = Path(__file__).resolve().parent
-FILES = {"/symbols.ttf": ("html/symbols.ttf", "font/ttf"), "/docs.xor": ("html/docs.xor", "application/octet-stream"), "/2.gif": ("html/2.gif", "image/gif"), "/3.gif": ("html/3.gif", "image/gif"), "/": ("html/index.html", "text/html"), "/styl.css": ("html/styl.css", "text/css"),
+FILES = {"/symbols.ttf": ("html/symbols.ttf", "font/ttf"), "/docs.xor": ("html/docs.xor", "application/octet-stream"), "/2.gif": ("html/2.gif", "image/gif"), "/3.gif": ("html/3.gif", "image/gif"), "/4.mp3": ("html/4.mp3", "audio/mpeg"), "/5.mp3": ("html/5.mp3", "audio/mpeg"), "/6.mp3": ("html/6.mp3", "audio/mpeg"), "/": ("html/index.html", "text/html"), "/styl.css": ("html/styl.css", "text/css"),
          "/panel.js": ("scripts/panel.js", "text/javascript")}
 
 
@@ -183,7 +183,7 @@ class Handler(BaseHTTPRequestHandler):
                     ticket = rules.RegistrationTicket(db, data.get("token"))
                     result = ticket.submit(data.get("step"), data.get("answer"))
                 elif operation == "test":
-                    TestWakeUp(db).trigger(now)
+                    TestWakeUp(db).trigger(now, data.get("sound", 4))
                     result = {"ok": True}
                 elif operation == "poll":
                     pending = rules.confirmations(db, now)

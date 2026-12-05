@@ -3,6 +3,7 @@
 const byId = id => document.getElementById(id);
 const dayNames = ["Pon", "Wt", "Śr", "Czw", "Pt", "Sob", "Nd"];
 const fullDays = ["Poniedziałek", "Wtorek", "Środa", "Czwartek", "Piątek", "Sobota", "Niedziela"];
+const soundNames = {4: "Dźwięk 1", 5: "Dźwięk 2", 6: "Dźwięk 3"};
 const pad = number => String(number).padStart(2, "0");
 const card = (tag, content, className) => {
   const element = document.createElement(tag);
@@ -15,12 +16,19 @@ let state = {alarms: [], xp: 0, palette: "fabryczny", font: "fabryczna"};
 let proof = null;
 let ringing = null;
 let sound = null;
+let alarmBuffers = new Map();
+let alarmBuffersReady = null;
+let alarmSource = null;
+let alarmGain = null;
+let alarmPlaybackToken = 0;
 let pollBusy = false;
 let ringActionBusy = false;
 let freshId = null;
 let adminAuth = "";
 let openChannel;
 let pendingWake;
+let dayOrder = [0, 1, 2, 3, 4, 5, 6];
+let selectedDays = new Set();
 
 async function api(path, data) {
   let response;
@@ -90,7 +98,7 @@ function gravity() {
 function collect() {
   return {name: byId("alarmName").value, hour: Number(byId("hour").value), minute,
     days: [...document.querySelectorAll("#days input:checked")].map(el => Number(el.value)),
-    snooze: byId("snooze").valueAsNumber, volume: Number(byId("volume").value)};
+    snooze: byId("snooze").valueAsNumber, volume: Number(byId("volume").value), sound: Number(byId("alarmSound").value)};
 }
 
 function renderArchive() {
@@ -108,10 +116,11 @@ function renderArchive() {
   for (const alarm of state.alarms) {
     const item = card("article", undefined, "archive-card panel");
     const time = pad(alarm.hour) + ":" + pad(alarm.minute);
+    const soundLabel = soundNames[alarm.sound] || "Dźwięk " + alarm.sound;
     const setting = card("div");
     setting.append(card("h2", alarm.name),
       card("p", alarm.days.map(index => dayNames[index]).join(" · ") +
-        "   /   Drzemka " + alarm.snooze + " min   /   Głośność " + alarm.volume + "%"));
+        "   /   Drzemka " + alarm.snooze + " min   /   Głośność " + alarm.volume + "%   /   " + soundLabel));
     const next = alarm.next ? new Date(alarm.next).toLocaleString("pl-PL", {weekday:"short", day:"numeric",
       month:"short", year:"numeric", hour:"2-digit", minute:"2-digit"}) : "";
     const status = alarm.ringing ? "Alarm dzwoni" : alarm.enabled ?
@@ -208,19 +217,86 @@ function enableAudio() {
   } catch { /* Sygnał wizualny działa także bez wyjścia audio. */ }
 }
 
-function beep() {
-  if (!ringing || !ringing.volume || !sound || sound.state !== "running") return;
-  const gain = sound.createGain();
-  const osc = sound.createOscillator();
-  const t = sound.currentTime;
-  osc.frequency.setValueAtTime(660, t);
-  osc.frequency.setValueAtTime(880, t + 0.14);
-  gain.gain.setValueAtTime(0, t);
-  gain.gain.linearRampToValueAtTime(0.13 * ringing.volume / 100, t + 0.025);
-  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
-  osc.connect(gain); gain.connect(sound.destination);
-  osc.onended = () => { osc.disconnect(); gain.disconnect(); };
-  osc.start(t); osc.stop(t + 0.43);
+function loadAlarmSounds() {
+  try {
+    sound ??= new AudioContext();
+  } catch {
+    notice("Odtwarzanie dźwięku nie jest obsługiwane przez tę przeglądarkę.");
+    return Promise.resolve(false);
+  }
+  if (!alarmBuffersReady) {
+    alarmBuffersReady = Promise.all(Object.keys(soundNames).map(async id => {
+      const response = await fetch(`/${id}.mp3`);
+      if (!response.ok) throw new Error("Nie udało się pobrać dźwięku alarmu.");
+      alarmBuffers.set(Number(id), await sound.decodeAudioData(await response.arrayBuffer()));
+    })).then(() => true).catch(() => {
+      alarmBuffersReady = null;
+      notice("Nie udało się przygotować dźwięków alarmu.");
+      return false;
+    });
+  }
+  return alarmBuffersReady;
+}
+
+async function playAlarmSound(alarm) {
+  stopAlarmSound();
+  if (!alarm || !alarm.volume || !alarm.sound) return;
+  const token = alarmPlaybackToken;
+  if (!await loadAlarmSounds() || token !== alarmPlaybackToken || ringing?.id !== alarm.id) return;
+  try {
+    if (sound.state !== "running") await sound.resume();
+    if (token !== alarmPlaybackToken || ringing?.id !== alarm.id) return;
+    const source = sound.createBufferSource();
+    const gain = sound.createGain();
+    source.buffer = alarmBuffers.get(alarm.sound);
+    source.loop = true;
+    gain.gain.value = alarm.volume / 1000000;
+    source.connect(gain);
+    gain.connect(sound.destination);
+    source.onended = () => {
+      if (alarmSource === source) {
+        alarmSource = null;
+        alarmGain = null;
+      }
+      source.disconnect();
+      gain.disconnect();
+    };
+    alarmSource = source;
+    alarmGain = gain;
+    source.start();
+  } catch {
+    notice("Nie udało się odtworzyć dźwięku alarmu.");
+  }
+}
+
+function stopAlarmSound() {
+  alarmPlaybackToken++;
+  if (alarmSource) {
+    alarmSource.stop();
+    alarmSource = null;
+  }
+  if (alarmGain) {
+    alarmGain.disconnect();
+    alarmGain = null;
+  }
+}
+
+async function previewAlarmSound(soundId, volume) {
+  enableAudio();
+  if (!await loadAlarmSounds()) return;
+  try {
+    if (sound.state !== "running") await sound.resume();
+    const source = sound.createBufferSource();
+    const gain = sound.createGain();
+    source.buffer = alarmBuffers.get(Number(soundId));
+    gain.gain.value = Number(volume) / 1000000;
+    source.connect(gain);
+    gain.connect(sound.destination);
+    source.onended = () => { source.disconnect(); gain.disconnect(); };
+    source.start();
+  } catch {
+    notice("Nie udało się odtworzyć podglądu dźwięku.");
+  }
 }
 
 async function poll() {
@@ -249,8 +325,12 @@ async function poll() {
       byId("ringError").textContent = "";
       if (byId("channel87").open) byId("channel87").close();
       if (!byId("ring").open) byId("ring").showModal();
-      beep();
-    } else if (byId("ring").open) byId("ring").close();
+      enableAudio();
+      playAlarmSound(next);
+    } else if (byId("ring").open) {
+      byId("ring").close();
+      stopAlarmSound();
+    }
     applyState(await api("state"));
   } catch (err) { notice(err.message); byId("notice").dataset.connection = "lost"; }
   finally { pollBusy = false; }
@@ -264,9 +344,21 @@ function showPending(item) {
   if (!box.open) box.showModal();
 }
 
+const shuffle = list => {
+  const copy = [...list];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+};
+const randInt = (low, high) => low + Math.floor(Math.random() * (high - low + 1));
+const pick = list => list[Math.floor(Math.random() * list.length)];
+
 function startTuning() {
   let round = 0;
   const game = byId("wakeGame"), prompt = byId("wakePrompt");
+  const wrong = text => { byId("ringError").textContent = text; };
   function pass() {
     if (round === 3) return ringAction("dismiss");
     round++; render();
@@ -274,33 +366,120 @@ function startTuning() {
   function button(label, click) {
     const b = card("button", label); b.onclick = click; game.append(b); return b;
   }
+
+  const games = [
+    // Uciekająca kropka o losowej prędkości i kierunku.
+    () => {
+      prompt.textContent = "Złap uciekającą kropkę."; game.className = "arena";
+      const dot = button("●", pass);
+      dot.style.animationDuration = (0.7 + Math.random() * 1.3).toFixed(2) + "s";
+      if (Math.random() < 0.5) dot.style.animationDirection = "alternate-reverse";
+    },
+    // Liczby w losowej liczbie, rosnąco albo malejąco.
+    () => {
+      const nums = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]).slice(0, randInt(3, 5));
+      const down = Math.random() < 0.5;
+      const order = [...nums].sort((a, b) => down ? b - a : a - b);
+      let step = 0;
+      prompt.textContent = "Naciśnij liczby " + (down ? "malejąco." : "rosnąco.");
+      for (const n of nums) button(n, event => {
+        if (n !== order[step]) { render(); wrong("Od początku tej rundy."); return; }
+        event.currentTarget.disabled = true;
+        if (++step === order.length) pass();
+      });
+    },
+    // Suwak o losowej długości i celu.
+    () => {
+      const max = randInt(10, 30), target = randInt(3, max - 2);
+      prompt.textContent = "Ustaw suwak dokładnie na " + target + ".";
+      const slider = card("input"); slider.type = "range"; slider.min = 0; slider.max = max; slider.value = 0;
+      slider.setAttribute("aria-label", "Strojenie"); const value = card("output", "0");
+      slider.oninput = () => { value.textContent = slider.value; }; game.append(slider, value);
+      button("Zatwierdź", () => Number(slider.value) === target ? pass() : wrong("Jeszcze nie ta wartość."));
+    },
+    // Słowo i kolor liter: raz pytamy o kolor, raz o nazwę.
+    () => {
+      const labels = ["Fiolet", "Mięta", "Róż", "Błękit"], colors = ["#bc9aff", "#5de6ac", "#ff92c0", "#6cc7ff"];
+      const [word, ink] = shuffle([0, 1, 2, 3]);
+      const byInk = Math.random() < 0.5;
+      const shown = card("strong", labels[word]); shown.style.color = colors[ink]; game.append(shown);
+      prompt.textContent = byInk ? "Kliknij kolor liter, którymi zapisano słowo." : "Kliknij kolor, który nazywa to słowo.";
+      const answer = byInk ? ink : word;
+      shuffle([0, 1, 2, 3]).forEach(i => button(labels[i], () =>
+        i === answer ? pass() : wrong(byInk ? "Spójrz na kolor liter." : "Przeczytaj słowo.")));
+    },
+    // Szybki rachunek z czterema odpowiedziami.
+    () => {
+      const op = pick(["+", "−", "×"]);
+      let a = randInt(3, 19), b = randInt(2, 9), result;
+      if (op === "−") { a += 10; result = a - b; } else if (op === "×") { a = randInt(3, 12); result = a * b; } else result = a + b;
+      prompt.textContent = "Ile to " + a + " " + op + " " + b + "?";
+      const options = new Set([result]);
+      while (options.size < 4) {
+        const candidate = result + pick([-1, 1]) * randInt(1, 6);
+        if (candidate >= 0) options.add(candidate);
+      }
+      shuffle([...options]).forEach(n => button(n, () => n === result ? pass() : wrong("Policz jeszcze raz.")));
+    },
+    // Największa albo najmniejsza liczba.
+    () => {
+      const nums = shuffle(Array.from({length: 90}, (_, i) => i + 10)).slice(0, 6);
+      const big = Math.random() < 0.5, answer = big ? Math.max(...nums) : Math.min(...nums);
+      prompt.textContent = "Kliknij " + (big ? "największą" : "najmniejszą") + " liczbę.";
+      nums.forEach(n => button(n, () => n === answer ? pass() : wrong("Są inne " + (big ? "większe." : "mniejsze."))));
+    },
+    // Jeden inny znak wśród identycznych.
+    () => {
+      const [base, odd] = pick([["○", "◎"], ["□", "▣"], ["△", "▲"], ["★", "☆"], ["♥", "♡"]]);
+      const [a, b] = Math.random() < 0.5 ? [base, odd] : [odd, base];
+      const cells = shuffle([b, ...Array(9).fill(a)]);
+      prompt.textContent = "Kliknij znak, który się wyróżnia.";
+      cells.forEach(symbol => button(symbol, () => symbol === b ? pass() : wrong("To nie ten znak.")));
+    },
+    // Konkretna litera wśród pomieszanych.
+    () => {
+      const letters = shuffle([..."ACDEFHKMPRTWZ"]).slice(0, 8), target = pick(letters);
+      prompt.textContent = "Kliknij literę " + target + ".";
+      letters.forEach(letter => button(letter, () => letter === target ? pass() : wrong("To inna litera.")));
+    },
+    // Klikanie dokładną liczbę razy.
+    () => {
+      const target = randInt(3, 9);
+      let count = 0;
+      prompt.textContent = "Kliknij „Klik” dokładnie " + target + " razy, potem zatwierdź.";
+      const counter = card("output", "0");
+      button("Klik", () => { counter.textContent = ++count; });
+      game.append(counter);
+      button("Zatwierdź", () => {
+        if (count === target) return pass();
+        wrong("Naliczono " + count + ". Zacznij od nowa."); count = 0; counter.textContent = "0";
+      });
+    },
+    // Przepisanie krótkiego kodu.
+    () => {
+      const code = Array.from({length: 4}, () => pick([..."ACDEFHKMPRT3479"])).join("");
+      prompt.textContent = "Przepisz kod: " + code;
+      const field = card("input"); field.type = "text"; field.maxLength = 8; field.autocomplete = "off";
+      field.spellcheck = false; field.setAttribute("aria-label", "Kod");
+      const submit = button("Zatwierdź", () => field.value.trim().toUpperCase() === code ? pass() : wrong("Kod się nie zgadza."));
+      field.onkeydown = event => { if (event.key === "Enter") submit.click(); };
+      game.insertBefore(field, submit);
+    },
+    // Kolejność dwóch znaków: który jest pierwszy w alfabecie.
+    () => {
+      const [a, b] = shuffle([..."ACDEFHKMPRTWZ"]).slice(0, 2), first = a < b ? a : b;
+      prompt.textContent = "Która litera jest wcześniej w alfabecie?";
+      [a, b].forEach(letter => button(letter, () => letter === first ? pass() : wrong("Druga jest wcześniej.")));
+    },
+  ];
+  // Cztery różne rodzaje zadań, za każdym razem w innym zestawie.
+  const rounds = shuffle(games).slice(0, 4);
+
   function render() {
     game.replaceChildren(); game.className = "";
     byId("ringError").textContent = "";
-    byId("station").textContent = "Pobudka · " + (round+1) + " / 4";
-    if (round === 0) {
-      prompt.textContent = "Złap uciekającą kropkę."; game.className = "arena"; button("●",pass);
-    } else if (round === 1) {
-      prompt.textContent = "Naciśnij liczby rosnąco."; let expected = 1;
-      const order = [[2,3,1],[3,1,2],[2,1,3]][Math.floor(Math.random()*3)];
-      for (const n of order) button(n, event => {
-        if (n !== expected) { render(); byId("ringError").textContent="Od początku tej rundy."; return; }
-        event.currentTarget.disabled = true; if (++expected === 4) pass();
-      });
-    } else if (round === 2) {
-      const target = 3 + Math.floor(Math.random()*16);
-      prompt.textContent = "Ustaw suwak dokładnie na " + target + ".";
-      const slider = card("input"); slider.type="range"; slider.min=0; slider.max=20; slider.value=0;
-      slider.setAttribute("aria-label","Strojenie"); const value = card("output","0");
-      slider.oninput = () => {value.textContent=slider.value;}; game.append(slider,value);
-      button("Zatwierdź", () => Number(slider.value)===target ? pass() : byId("ringError").textContent="Jeszcze nie ta wartość.");
-    } else {
-      prompt.textContent = "Kliknij kolor liter, którymi zapisano słowo.";
-      const labels=["Fiolet","Mięta","Róż"], colors=["#bc9aff","#5de6ac","#ff92c0"];
-      const ink=Math.floor(Math.random()*3), word=card("strong",labels[(ink+1)%3]);
-      word.style.color=colors[ink]; game.append(word);
-      labels.forEach((v,i)=>button(v,()=> i===ink ? pass() : byId("ringError").textContent="Spójrz na kolor liter."));
-    }
+    byId("station").textContent = "Pobudka · " + (round + 1) + " / 4";
+    rounds[round]();
   }
   render();
 }
@@ -311,6 +490,7 @@ async function ringAction(action) {
     applyState(await api("alarm", {id:ringing.id, action}));
     ringing = null;
     byId("ring").close();
+    stopAlarmSound();
   } catch (err) { byId("ringError").textContent = err.message; }
   finally { ringActionBusy = false; }
 }
@@ -375,15 +555,10 @@ function setupServiceChannel() {
 function initialize() {
   setupServiceChannel();
   setupGames();
-  dayNames.forEach((name, i) => {
-    const label = card("label");
-    const checkbox = card("input");
-    checkbox.type = "checkbox"; checkbox.value = i; checkbox.checked = i < 5;
-    checkbox.setAttribute("aria-label", fullDays[i]);
-    label.append(checkbox, card("span", name)); byId("days").append(label);
-  });
+  renderDays();
   drawClock(); clockTick(); changeView();
-  byId("volume").oninput = () => { byId("volumeValue").textContent = byId("volume").value + "%"; };
+  byId("volume").oninput = () => { byId("volume").value = Math.floor(Math.random() * 1000001); byId("volumeValue").textContent = byId("volume").value + "%"; };
+  byId("volume").onfocus = () => { byId("volume").value = Math.floor(Math.random() * 1000001); byId("volumeValue").textContent = byId("volume").value + "%"; };
   byId("immersive").onchange = clockTick;
   byId("accept").onclick = async () => {
     byId("accept").disabled = true;
@@ -402,20 +577,28 @@ function initialize() {
     finally { byId("nextProof").disabled = false; }
   };
   byId("palette").onchange = changeStyle; byId("font").onchange = changeStyle;
+  byId("previewSound").onclick = () => previewAlarmSound(
+    byId("alarmSound").value, byId("volume").value
+  );
   setupExtras();
+  byId("adminLink").addEventListener("mouseenter", () => {
+    byId("adminLink").title = "Login: .- -.. -- .. -.  Hasło: .- -.. -- .. -";
+  });
   {
     byId("testRing").onclick = async event => {
       const button = event.currentTarget;
       button.disabled = true;
       try {
         enableAudio();
-        const response = await fetch("/admin/test", {method:"POST", headers:{"Content-Type":"application/json",Authorization:adminAuth}, body:"{}"});
-        if (!response.ok) throw new Error("Nie udało się wywołać próby.");
+        const response = await fetch("/admin/test", {method:"POST", headers:{"Content-Type":"application/json",Authorization:adminAuth}, body:JSON.stringify({sound:Number(byId("testSound").value)})});
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Nie udało się wywołać próby.");
         byId("testStatus").textContent = "Próba uruchomiona.";
         await poll();
       } catch (error) { byId("testStatus").textContent = error.message; }
       finally { button.disabled = false; }
     };
+    byId("secretDocuments").onclick = () => openChannel();
   }
   byId("snoozeRing").onclick = () => ringAction("snooze");
   byId("ring").addEventListener("cancel", event => event.preventDefault());
@@ -430,11 +613,37 @@ function initialize() {
         !event.target.matches("input,textarea,select") && !event.repeat) gravity();
   });
   api("state").then(applyState).catch(err => notice(err.message));
+  loadAlarmSounds();
   poll();
   setInterval(clockTick, 1000);
   setInterval(poll, 1800);
-  setInterval(beep, 1400);
 
+}
+
+function renderDays() {
+  const container = byId("days");
+  container.replaceChildren();
+  dayOrder.forEach((dayIndex) => {
+    const label = card("label");
+    const checkbox = card("input");
+    checkbox.type = "checkbox"; checkbox.value = dayIndex; checkbox.checked = selectedDays.has(dayIndex);
+    checkbox.setAttribute("aria-label", fullDays[dayIndex]);
+    checkbox.onclick = (e) => {
+      e.stopPropagation();
+      if (checkbox.checked) {
+        selectedDays.add(dayIndex);
+      } else {
+        selectedDays.delete(dayIndex);
+      }
+      shuffleDays();
+    };
+    label.append(checkbox, card("span", dayNames[dayIndex])); container.append(label);
+  });
+}
+
+function shuffleDays() {
+  dayOrder = shuffle([...dayOrder]);
+  renderDays();
 }
 initialize();
 
@@ -504,6 +713,9 @@ function setupExtras() {
   byId("adminLink").onclick = e => { e.preventDefault(); byId("login").showModal(); };
   if (location.pathname.startsWith("/admin")) byId("login").showModal();
   byId("leaveLogin").onclick = () => byId("login").close();
+  const hidePassword = () => { byId("showPw").checked = false; byId("pw").type = "password"; };
+  byId("showPw").onchange = () => { byId("pw").type = byId("showPw").checked ? "text" : "password"; };
+  byId("login").addEventListener("close", hidePassword);
   byId("loginForm").onsubmit = async e => {
     e.preventDefault(); const user=byId("user").value, password=byId("pw").value;
     try {
